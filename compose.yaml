@@ -1,0 +1,154 @@
+name: kpi-meeting-recorder
+services:
+  bot:
+    build:
+      context: .
+      target: runtime
+    restart: unless-stopped
+    init: true
+    environment:
+      DATA_DIR: /data
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?Run scripts/configure.py}
+      TELEGRAM_ALLOWED_USER_IDS: ${TELEGRAM_ALLOWED_USER_IDS:?Set Telegram user IDs}
+      VEXA_WORKER_URL: http://vexa:8095
+      VEXA_WORKER_URLS: ${VEXA_WORKER_URLS:-http://vexa:8095}
+      VEXA_WORKER_TOKEN: ${VEXA_WORKER_TOKEN:?Run scripts/configure.py}
+      SCHEDULE_API_BASE: ${SCHEDULE_API_BASE:-https://schedule.kpi.lat/recordings-api}
+      SCHEDULE_ORIGIN: ${SCHEDULE_ORIGIN:-https://schedule.kpi.lat}
+      SCHEDULE_API_TOKEN: ${SCHEDULE_API_TOKEN:-}
+      MAX_ACTIVE_JOBS: ${MAX_ACTIVE_JOBS:-8}
+      MAX_USER_JOBS: ${MAX_USER_JOBS:-8}
+      MAX_RECORDING_SECONDS: ${MAX_RECORDING_SECONDS:-7200}
+      MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-524288000}
+      MAX_DOWNLOAD_BYTES: ${MAX_DOWNLOAD_BYTES:-4294967296}
+      BBB_WORKER_URL: ${BBB_WORKER_URL:-}
+      BBB_WORKER_TOKEN: ${BBB_WORKER_TOKEN:-}
+      BBB_ALLOWED_HOSTS: ${BBB_ALLOWED_HOSTS:-}
+    depends_on:
+      vexa:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${BOT_PORT:-8849}:8080"
+    volumes:
+      - bot_data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    stop_grace_period: 60s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+
+  vexa:
+    image: kpi-meeting-recorder-vexa:latest
+    build:
+      context: .
+      dockerfile: Dockerfile.vexa
+    restart: unless-stopped
+    init: true
+    shm_size: 2gb
+    stop_grace_period: 60s
+    environment:
+      DB_HOST: vexa-db
+      DB_PORT: 5432
+      DB_NAME: vexa
+      DB_USER: vexa
+      DB_PASSWORD: ${VEXA_DB_PASSWORD:?Run scripts/configure.py}
+      ADMIN_API_TOKEN: ${VEXA_ADMIN_TOKEN:?Run scripts/configure.py}
+      INTERNAL_API_SECRET: ${VEXA_INTERNAL_SECRET:?Run scripts/configure.py}
+      VEXA_WORKER_TOKEN: ${VEXA_WORKER_TOKEN:?Run scripts/configure.py}
+      GUARD_ENABLED: "false"
+      RECORDING_TARGET_BYTES_PER_HOUR: ${RECORDING_TARGET_BYTES_PER_HOUR:-100000000}
+      MEET_ALONE_GRACE_SECONDS: ${MEET_ALONE_GRACE_SECONDS:-120}
+      MINIO_ENDPOINT: vexa-storage:9000
+      MINIO_ACCESS_KEY: kpi-vexa
+      MINIO_SECRET_KEY: ${VEXA_STORAGE_PASSWORD:?Run scripts/configure.py}
+      MINIO_BUCKET: vexa
+      MINIO_SECURE: "false"
+    volumes:
+      - vexa_recordings:/recordings
+      - vexa_redis:/var/lib/redis
+    depends_on:
+      vexa-db:
+        condition: service_healthy
+      vexa-storage:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8095/healthz', timeout=10)"]
+      interval: 15s
+      timeout: 12s
+      retries: 12
+      start_period: 120s
+    logging:
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  vexa-storage:
+    image: minio/minio:RELEASE.2025-09-07T16-13-09Z@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e
+    command: server /data
+    restart: unless-stopped
+    environment:
+      MINIO_ROOT_USER: kpi-vexa
+      MINIO_ROOT_PASSWORD: ${VEXA_STORAGE_PASSWORD:?Run scripts/configure.py}
+    volumes:
+      - vexa_storage:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+
+  vexa-db:
+    image: postgres:17-alpine@sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: vexa
+      POSTGRES_USER: vexa
+      POSTGRES_PASSWORD: ${VEXA_DB_PASSWORD:?Run scripts/configure.py}
+    volumes:
+      - vexa_postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vexa -d vexa"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  bbb:
+    profiles: [bbb]
+    build:
+      context: .
+      dockerfile: Dockerfile.bbb
+    restart: unless-stopped
+    init: true
+    environment:
+      BBB_DATA_DIR: /data
+      BBB_WORKER_TOKEN: ${BBB_WORKER_TOKEN:-}
+      BBB_ALLOWED_HOSTS: ${BBB_ALLOWED_HOSTS:-}
+      BBB_API_SECRETS_JSON: ${BBB_API_SECRETS_JSON:-}
+      BBB_NAME_SELECTOR: ${BBB_NAME_SELECTOR:-}
+      BBB_PASSWORD_SELECTOR: ${BBB_PASSWORD_SELECTOR:-}
+      BBB_SUBMIT_SELECTOR: ${BBB_SUBMIT_SELECTOR:-}
+      RECORDING_TARGET_BYTES_PER_HOUR: ${RECORDING_TARGET_BYTES_PER_HOUR:-100000000}
+    volumes:
+      - bbb_data:/data
+    shm_size: 1gb
+    stop_grace_period: 60s
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/healthz')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+
+volumes:
+  bot_data:
+  bbb_data:
+  vexa_recordings:
+  vexa_redis:
+  vexa_postgres:
+  vexa_storage:

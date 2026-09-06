@@ -1,0 +1,119 @@
+"""Lesson selection, invitation/password parsing and explicit recording start."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from ..config import DEFAULT_NAME
+from ..parsing import PLATFORMS, UserError, invitation, lesson_code, with_password
+from ..store import ACTIVE_STATES
+from .context import DialogueContext, Reply
+from .keyboards import button
+
+
+def name_prompt(ctx: DialogueContext) -> Reply:
+    ctx.session["step"] = "name_choice"
+    return ctx.reply(
+        f"👤 Задай ім’я для бота в конференції або залиш стандартне:\n\n«{DEFAULT_NAME}».",
+        ctx.controls([("✓ Продовжити зі стандартним", "default"), ("✏️ Змінити ім’я", "rename")]),
+    )
+
+
+def start_recording(ctx: DialogueContext, name: str) -> Reply:
+    all_active = ctx.store.jobs(states=ACTIVE_STATES)
+    if len(all_active) >= ctx.settings.max_active_jobs:
+        raise UserError("Усі місця для запису зайняті. Спробуй пізніше.")
+    if sum(j["user_id"] == ctx.user_id for j in all_active) >= ctx.settings.max_user_jobs:
+        raise UserError("Досягнуто ліміту твоїх одночасних записів. Заверши один кнопкою «Завершити».")
+    with_password(ctx.session["meeting"])
+    job = {
+        "id": ctx.session["id"],
+        "user_id": ctx.user_id,
+        "chat_id": ctx.chat_id,
+        "state": "queued",
+        "lesson": ctx.session["lesson"],
+        "meeting": ctx.session["meeting"],
+        "bot_name": name,
+        "provider": "bbb" if ctx.session["meeting"]["platform"] == "bbb" else "vexa",
+        "uploaded": {},
+        "attempts": 0,
+    }
+    # Stable draft ID makes an accepted name button idempotent.
+    if not ctx.store.job(job["id"]):
+        ctx.jobs.append(job)
+    code = ctx.session["lesson"]["code"]
+    ctx.session.clear()
+    return ctx.reply(
+        f"🎬 Підключаю «{name}» до пари #{code}.\n\nПовідомлю, коли почнеться запис. "
+        "Якщо є кімната очікування, організатор має впустити бота.\n\n"
+        "Після завершення завантажу відео в цю пару на schedule.kpi.lat.",
+        [[button("⏹ Завершити запис", f"stop:{job['id']}")]],
+    )
+
+
+async def resolve_lesson(ctx: DialogueContext, text: str, message_date: int | None) -> Reply:
+    code = lesson_code(text)
+    if message_date:
+        day = datetime.fromtimestamp(message_date, ZoneInfo("Europe/Kyiv")).date()
+        week_start = (day - timedelta(days=day.weekday())).isoformat()
+        lesson = await ctx.schedule.resolve(code, week_start=week_start)
+    else:
+        lesson = await ctx.schedule.resolve(code)
+    ctx.session = {"id": uuid.uuid4().hex, "step": "link", "lesson": lesson}
+    return ctx.reply(
+        f"📚 Знайшов: {lesson['lesson_type_label']} #{code}\n{lesson['lesson_title']}\n"
+        f"{lesson['lecturer_name']}\n\nДата пари: {lesson['recorded_at']}\n\n"
+        "Надішли посилання на конференцію. Можна вставити все запрошення разом із рядком «Пароль: …»."
+    )
+
+
+def accept_link(ctx: DialogueContext, text: str) -> Reply:
+    meeting = invitation(text, ctx.settings.bbb_hosts)
+    if meeting["platform"] == "bbb" and not ctx.settings.bbb_base:
+        raise UserError("Запис BigBlueButton ще не налаштований адміністратором.")
+    if meeting["platform"] != "bbb" and not ctx.settings.vexa_token:
+        raise UserError("Локальний Vexa worker ще не налаштований адміністратором.")
+    ctx.session.update(meeting=meeting, step="password_choice")
+    message = f"🔗 Конференція: {PLATFORMS[meeting['platform']]}.\n\n"
+    options = []
+    if meeting["ambiguous_password"]:
+        message += "У запрошенні кілька паролів. Вкажи потрібний окремо."
+    elif meeting["password"]:
+        message += "Знайшов окремий пароль у повідомленні. Використати його?"
+        options.append(("✓ Використати знайдений пароль", "use_password"))
+    elif meeting["embedded_password"]:
+        message += "У посиланні вже є код доступу. Можна продовжити або ввести інший пароль."
+    else:
+        message += "Чи потрібен окремий пароль?"
+    options.extend(
+        [
+            ("🔑 Ввести / змінити пароль", "password"),
+            (
+                "Продовжити з посиланням" if meeting["embedded_password"] else "Без пароля",
+                "no_password",
+            ),
+        ]
+    )
+    return ctx.reply(message, ctx.controls(options))
+
+
+def setup_action(ctx: DialogueContext, action: str) -> Reply:
+    if ctx.session.get("step") == "password_choice":
+        if action == "password":
+            ctx.session["step"] = "password"
+            return ctx.reply("🔑 Надішли пароль окремим повідомленням.")
+        if action == "no_password":
+            ctx.session["meeting"]["password"] = None
+            return name_prompt(ctx)
+        if action == "use_password" and ctx.session["meeting"].get("password"):
+            with_password(ctx.session["meeting"])
+            return name_prompt(ctx)
+    if ctx.session.get("step") == "name_choice":
+        if action == "default":
+            return start_recording(ctx, DEFAULT_NAME)
+        if action == "rename":
+            ctx.session["step"] = "name"
+            return ctx.reply("👤 Надішли ім’я, з яким бот має зайти на цю пару.")
+    raise UserError("Ця кнопка вже неактуальна. Скористайся останнім повідомленням.")

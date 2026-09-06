@@ -1,0 +1,93 @@
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from dotenv import load_dotenv
+
+DEFAULT_NAME = "КПІ Запис пар бот"
+HARD_RECORDING_LIMIT_SECONDS = 2 * 3600
+
+
+def csv(value: str) -> tuple[str, ...]:
+    return tuple(item.strip() for item in value.split(",") if item.strip())
+
+
+@dataclass(frozen=True)
+class Settings:
+    telegram_token: str = field(default="", repr=False)
+    allowed_users: frozenset[int] = frozenset()
+    vexa_base: str = "http://vexa:8095"
+    vexa_workers: tuple[str, ...] = ()
+    vexa_token: str = field(default="", repr=False)
+    schedule_base: str = "https://schedule.kpi.lat/recordings-api"
+    schedule_origin: str = "https://schedule.kpi.lat"
+    schedule_token: str = field(default="", repr=False)
+    data_dir: Path = Path("data")
+    bbb_base: str = ""
+    bbb_token: str = field(default="", repr=False)
+    bbb_hosts: tuple[str, ...] = ()
+    max_recording_seconds: int = HARD_RECORDING_LIMIT_SECONDS
+    max_upload_bytes: int = 500 * 1024 * 1024
+    max_download_bytes: int = 4 * 1024 * 1024 * 1024
+    max_active_jobs: int = 1
+    max_user_jobs: int = 1
+
+    @property
+    def vexa_urls(self) -> tuple[str, ...]:
+        return self.vexa_workers or ((self.vexa_base,) if self.vexa_base else ())
+
+    @classmethod
+    def from_env(cls) -> Settings:
+        load_dotenv()
+        return cls(
+            telegram_token=os.getenv("TELEGRAM_BOT_TOKEN", ""),
+            allowed_users=frozenset(int(x) for x in csv(os.getenv("TELEGRAM_ALLOWED_USER_IDS", ""))),
+            vexa_base=os.getenv("VEXA_WORKER_URL", cls.vexa_base).rstrip("/"),
+            vexa_workers=tuple(x.rstrip("/") for x in csv(os.getenv("VEXA_WORKER_URLS", ""))),
+            vexa_token=os.getenv("VEXA_WORKER_TOKEN", ""),
+            schedule_base=os.getenv("SCHEDULE_API_BASE", cls.schedule_base).rstrip("/"),
+            schedule_origin=os.getenv("SCHEDULE_ORIGIN", cls.schedule_origin).rstrip("/"),
+            schedule_token=os.getenv("SCHEDULE_API_TOKEN", ""),
+            data_dir=Path(os.getenv("DATA_DIR", "data")),
+            bbb_base=os.getenv("BBB_WORKER_URL", "").rstrip("/"),
+            bbb_token=os.getenv("BBB_WORKER_TOKEN", ""),
+            bbb_hosts=tuple(x.lower() for x in csv(os.getenv("BBB_ALLOWED_HOSTS", ""))),
+            max_recording_seconds=int(os.getenv("MAX_RECORDING_SECONDS", "7200")),
+            max_upload_bytes=int(os.getenv("MAX_UPLOAD_BYTES", str(cls.max_upload_bytes))),
+            max_download_bytes=int(os.getenv("MAX_DOWNLOAD_BYTES", str(cls.max_download_bytes))),
+            max_active_jobs=int(os.getenv("MAX_ACTIVE_JOBS", "1")),
+            max_user_jobs=int(os.getenv("MAX_USER_JOBS", "1")),
+        )
+
+    def validate(self) -> None:
+        if self.max_recording_seconds < 30:
+            raise ValueError("MAX_RECORDING_SECONDS must be at least 30")
+        if self.max_recording_seconds > HARD_RECORDING_LIMIT_SECONDS:
+            raise ValueError("MAX_RECORDING_SECONDS cannot exceed 7200 (2 hours)")
+        if not self.telegram_token or not self.allowed_users:
+            raise ValueError("Set TELEGRAM_BOT_TOKEN and TELEGRAM_ALLOWED_USER_IDS in .env")
+        if self.vexa_urls and not self.vexa_token:
+            raise ValueError("Run scripts/configure.py to generate the local Vexa worker token")
+        if not self.vexa_urls and not self.bbb_base:
+            raise ValueError("Configure the Vexa or BBB worker")
+        if self.bbb_base and (not self.bbb_token or not self.bbb_hosts):
+            raise ValueError("BBB_WORKER_TOKEN and BBB_ALLOWED_HOSTS are required for BBB")
+        if len(set(self.vexa_urls)) != len(self.vexa_urls):
+            raise ValueError("VEXA_WORKER_URLS must contain unique worker addresses")
+        for value in (*self.vexa_urls, self.bbb_base):
+            if value and (urlsplit(value).scheme not in ("http", "https") or not urlsplit(value).hostname):
+                raise ValueError("Worker URLs must use HTTP(S)")
+        if (
+            min(
+                self.max_recording_seconds,
+                self.max_upload_bytes,
+                self.max_download_bytes,
+                self.max_active_jobs,
+                self.max_user_jobs,
+            )
+            <= 0
+        ):
+            raise ValueError("Resource limits must be positive")

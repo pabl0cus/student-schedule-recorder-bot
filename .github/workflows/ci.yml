@@ -1,0 +1,32 @@
+name: Checks
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check tracked files for credentials and runtime data
+        run: python3 scripts/check_secrets.py
+      - name: Build the test image
+        run: docker build --target test -t recorder:test .
+      - name: Lint and formatting
+        run: |
+          docker run --rm --network none -v "$PWD:/work:ro" -w /work --entrypoint ruff recorder:test check --no-cache kpi_recorder tests scripts deploy
+          docker run --rm --network none -v "$PWD:/work:ro" -w /work --entrypoint ruff recorder:test format --no-cache --check kpi_recorder tests scripts deploy
+      - name: Test
+        run: docker run --rm --network none recorder:test
+      - name: Check installed dependencies
+        run: docker run --rm --network none --entrypoint python recorder:test -m pip check
+      - name: Check JavaScript and shell syntax
+        run: |
+          for file in deploy/*.cjs scripts/*.cjs scripts/*.js; do node --check "$file"; done
+          for file in scripts/*.sh; do bash -n "$file"; done

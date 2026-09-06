@@ -1,0 +1,15 @@
+FROM vexaai/vexa-lite:v0.12.26@sha256:700340d418797499aeeb8c22bf7ae65a7607673c7f42bc1d07b22f36f8c30118
+WORKDIR /opt/kpi-recorder
+COPY pyproject.toml requirements.lock ./
+COPY kpi_recorder ./kpi_recorder
+RUN python3 -m venv /opt/venvs/kpi && /opt/venvs/kpi/bin/pip install --no-cache-dir -c requirements.lock .
+COPY deploy/prepare_vexa.py /opt/kpi-recorder/deploy/prepare_vexa.py
+COPY deploy/init_vexa_storage.py /opt/kpi-recorder/deploy/init_vexa_storage.py
+COPY deploy/vexa-kiosk.cjs /opt/kpi-recorder/deploy/vexa-kiosk.cjs
+COPY deploy/meet-presence.cjs /opt/kpi-recorder/deploy/meet-presence.cjs
+COPY scripts/vexa-bot-launch.sh /usr/local/bin/kpi-vexa-bot-launch
+COPY scripts/vexa-audio.sh /usr/local/bin/kpi-vexa-audio
+RUN python3 deploy/prepare_vexa.py && chmod +x /usr/local/bin/kpi-vexa-audio /usr/local/bin/kpi-vexa-bot-launch
+ENV VEXA_API_KEY=local-worker-managed VEXA_DATA_DIR=/recordings TRANSCRIBE_ENABLED=false RECORDING_ENABLED=false
+ENV BOT_COMMAND=/usr/local/bin/kpi-vexa-bot-launch
+CMD ["/usr/bin/supervisord", "-c", "/etc/supervisor/conf.d/vexa.conf"]
