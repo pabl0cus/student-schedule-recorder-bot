@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from ..config import DEFAULT_NAME
+from ..forum import forum_plan
 from ..parsing import PLATFORMS, UserError, invitation, lesson_code, with_password
 from ..store import ACTIVE_STATES, LESSON_ALREADY_RECORDING
 from .context import DialogueContext, Reply
@@ -21,7 +22,21 @@ def name_prompt(ctx: DialogueContext) -> Reply:
     )
 
 
-def start_recording(ctx: DialogueContext, name: str) -> Reply:
+def prepare_recording(ctx: DialogueContext, name: str) -> Reply:
+    plan = forum_plan(ctx.settings, ctx.session["lesson"])
+    if not plan or ctx.store.hide_next_recording(ctx.user_id):
+        return start_recording(ctx, name)
+    ctx.session.update(id=uuid.uuid4().hex, step="delivery_choice", recording_name=name, forum_plan=plan)
+    content = "відео або посилання" if plan["video_max_bytes"] else "посилання"
+    labels = "\n".join(f"• {target[2]}" for target in plan["targets"])
+    return ctx.reply(
+        f"Додатково опублікувати {content} у цих топіках Telegram?\n{labels}\n\n"
+        "Підтвердь публікацію лише якщо маєш дозвіл на поширення запису.",
+        ctx.controls([("Почати і опублікувати в топіках", "publish"), ("Почати, лише сайт", "site_only")]),
+    )
+
+
+def start_recording(ctx: DialogueContext, name: str, *, plan: dict | None = None) -> Reply:
     if ctx.store.lesson_busy_by_other(ctx.session["lesson"], ctx.user_id):
         raise UserError(LESSON_ALREADY_RECORDING)
     all_active = ctx.store.jobs(states=ACTIVE_STATES)
@@ -42,6 +57,8 @@ def start_recording(ctx: DialogueContext, name: str) -> Reply:
         "uploaded": {},
         "attempts": 0,
     }
+    if plan:
+        job["forum_plan"] = plan
     # Stable draft ID makes an accepted name button idempotent.
     if not ctx.store.job(job["id"]):
         ctx.jobs.append(job)
@@ -122,9 +139,22 @@ def setup_action(ctx: DialogueContext, action: str) -> Reply:
         if action == "use_password" and ctx.session["meeting"].get("password"):
             with_password(ctx.session["meeting"])
             return name_prompt(ctx)
+    if ctx.session.get("step") == "delivery_choice":
+        name = ctx.session["recording_name"]
+        if action == "site_only":
+            return start_recording(ctx, name)
+        if action == "publish":
+            if ctx.store.hide_next_recording(ctx.user_id):
+                return start_recording(ctx, name)
+            plan = forum_plan(ctx.settings, ctx.session["lesson"])
+            if not plan:
+                raise UserError("Публікація в топіках більше недоступна. Можеш почати запис лише для сайту.")
+            if plan != ctx.session["forum_plan"]:
+                return prepare_recording(ctx, name)
+            return start_recording(ctx, name, plan=plan)
     if ctx.session.get("step") == "name_choice":
         if action == "default":
-            return start_recording(ctx, DEFAULT_NAME)
+            return prepare_recording(ctx, DEFAULT_NAME)
         if action == "rename":
             ctx.session["step"] = "name"
             return ctx.reply("👤 Надішли ім’я, з яким бот має зайти на цю пару.")

@@ -7,10 +7,12 @@ import json
 import logging
 
 from ..bot.updates import identity
+from ..config import Settings
 from ..conversation import Conversation
 from ..integrations.errors import RemoteError
 from ..integrations.telegram import Telegram
 from ..store import Store
+from .forum import approved_targets, attachment_for
 
 logger = logging.getLogger("kpi_recorder.service")
 
@@ -52,27 +54,75 @@ async def consume_updates(telegram: Telegram, store: Store, conversation: Conver
                     )
 
 
-async def deliver_pending_messages(telegram: Telegram, store: Store) -> None:
+def fail_forum_delivery(store: Store, row, job: dict | None, outcome: str):
+    with store.atomic():
+        store.outbox.failed(row["id"], outcome)
+        if job:
+            store.emit(
+                f"job:{job['id']}:forum_delivery_issue",
+                job["user_id"],
+                "Не вдалося підтвердити всі публікації в Telegram. Запис доступний у матеріалах пари.",
+            )
+
+
+async def deliver_pending_messages(
+    telegram: Telegram, store: Store, settings: Settings | None = None
+) -> None:
     for row in store.pending_messages():
+        forum = bool(row["forum_job"] or row["thread_id"])
+        if not forum and row["chat_id"] < 0:
+            # Old group rows have no persisted approval or route to validate.
+            store.outbox.failed(row["id"], "legacy group delivery has no forum approval")
+            continue
+        job = store.job(row["forum_job"]) if forum else None
+        if not settings or (job and job["user_id"] not in settings.allowed_users):
+            job = None
+        attachment = None
+        if forum:
+            if row["dispatch_started"]:
+                fail_forum_delivery(store, row, job, "unconfirmed forum delivery")
+                continue
+            if settings is None or not job or job["state"] != "complete":
+                fail_forum_delivery(store, row, job, "forum delivery disabled or job unavailable")
+                continue
+            targets, limit = approved_targets(settings, job)
+            if (row["chat_id"], row["thread_id"]) not in targets:
+                fail_forum_delivery(store, row, job, "forum destination no longer authorized")
+                continue
+            attachment = attachment_for(settings, row["attachment"], limit)
         try:
-            await telegram.send({"chat_id": row["chat_id"], **json.loads(row["payload"])})
+            payload = {**json.loads(row["payload"]), "chat_id": row["chat_id"]}
+            if forum:
+                # Persist before leaving SQLite. The Bot API has no idempotency key for a post.
+                payload.update(message_thread_id=row["thread_id"], protect_content=True)
+                store.outbox.start_dispatch(row["id"])
+            if attachment:
+                await telegram.send_video(payload, attachment)
+            else:
+                await telegram.send(payload)
             store.outbox.delivered(row["id"])
         except RemoteError as exc:
-            permanent = 400 <= exc.status < 500 and exc.status not in (408, 429)
-            delay = None if permanent or row["attempts"] >= 7 else min(300, 30 * 2 ** row["attempts"])
-            if exc.status == 429:
-                delay = exc.retry_after if exc.retry_after is not None else 30
-                store.outbox.defer_all(delay)
-            store.outbox.failed(row["id"], str(exc), retry_after=delay)
+            if forum and exc.status != 429:
+                fail_forum_delivery(store, row, job, str(exc))
+            else:
+                permanent = 400 <= exc.status < 500 and exc.status not in (408, 429)
+                delay = None if permanent or row["attempts"] >= 7 else min(300, 30 * 2 ** row["attempts"])
+                if exc.status == 429:
+                    delay = exc.retry_after if exc.retry_after is not None else 30
+                    store.outbox.defer_all(delay)
+                store.outbox.failed(row["id"], str(exc), retry_after=delay)
             logger.warning("Telegram delivery %s: HTTP %s", row["id"], exc.status)
             if exc.status == 429:
                 break
         except Exception as exc:
-            store.outbox.failed(row["id"], type(exc).__name__)
+            if forum:
+                fail_forum_delivery(store, row, job, type(exc).__name__)
+            else:
+                store.outbox.failed(row["id"], type(exc).__name__)
             logger.error("Telegram delivery %s failed: %s", row["id"], type(exc).__name__)
 
 
-async def deliver_messages(telegram: Telegram, store: Store) -> None:
+async def deliver_messages(telegram: Telegram, store: Store, settings: Settings) -> None:
     while True:
-        await deliver_pending_messages(telegram, store)
+        await deliver_pending_messages(telegram, store, settings)
         await asyncio.sleep(1)

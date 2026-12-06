@@ -9,6 +9,8 @@ from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 
+from .forum import MAX_FORUM_VIDEO_BYTES, ForumRoute, load_forum_routes
+
 DEFAULT_NAME = "Бот запису занять"
 HARD_RECORDING_LIMIT_SECONDS = 2 * 3600
 
@@ -21,6 +23,9 @@ def csv(value: str) -> tuple[str, ...]:
 class Settings:
     telegram_token: str = field(default="", repr=False)
     allowed_users: frozenset[int] = frozenset()
+    telegram_admin_users: frozenset[int] = field(default=frozenset(), repr=False)
+    forum_routes: tuple[ForumRoute, ...] = field(default=(), repr=False)
+    forum_video_max_bytes: int = 0
     vexa_base: str = "http://vexa:8095"
     vexa_workers: tuple[str, ...] = ()
     vexa_token: str = field(default="", repr=False)
@@ -63,6 +68,9 @@ class Settings:
         return cls(
             telegram_token=os.getenv("TELEGRAM_BOT_TOKEN", ""),
             allowed_users=frozenset(int(x) for x in csv(os.getenv("TELEGRAM_ALLOWED_USER_IDS", ""))),
+            telegram_admin_users=frozenset(int(x) for x in csv(os.getenv("TELEGRAM_ADMIN_USER_IDS", ""))),
+            forum_routes=load_forum_routes(os.getenv("TELEGRAM_FORUM_ROUTES_JSON") or "[]"),
+            forum_video_max_bytes=int(os.getenv("TELEGRAM_FORUM_VIDEO_MAX_BYTES") or "0"),
             vexa_base=os.getenv("VEXA_WORKER_URL", cls.vexa_base).rstrip("/"),
             vexa_workers=tuple(x.rstrip("/") for x in csv(os.getenv("VEXA_WORKER_URLS", ""))),
             vexa_token=os.getenv("VEXA_WORKER_TOKEN", ""),
@@ -88,6 +96,10 @@ class Settings:
             raise ValueError("MAX_RECORDING_SECONDS cannot exceed 7200 (2 hours)")
         if not self.telegram_token or not self.allowed_users:
             raise ValueError("Set TELEGRAM_BOT_TOKEN and TELEGRAM_ALLOWED_USER_IDS in .env")
+        if not self.telegram_admin_users <= self.allowed_users:
+            raise ValueError("TELEGRAM_ADMIN_USER_IDS must be a subset of TELEGRAM_ALLOWED_USER_IDS")
+        if not 0 <= self.forum_video_max_bytes <= MAX_FORUM_VIDEO_BYTES:
+            raise ValueError(f"TELEGRAM_FORUM_VIDEO_MAX_BYTES must be between 0 and {MAX_FORUM_VIDEO_BYTES}")
         for name, value in (
             ("SCHEDULE_API_BASE", self.schedule_base),
             ("SCHEDULE_ORIGIN", self.schedule_origin),

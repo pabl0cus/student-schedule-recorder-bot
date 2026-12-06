@@ -22,6 +22,10 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: fixture-token
           TELEGRAM_ALLOWED_USER_IDS: "123"
+          TELEGRAM_ADMIN_USER_IDS: "123"
+          TELEGRAM_FORUM_ROUTES_JSON: >-
+            [{"chat_id":-1000000000001,"thread_id":42,"label":"Demo","group_ids":["demo"],"lesson_types":["lec"]}]
+          TELEGRAM_FORUM_VIDEO_MAX_BYTES: "0"
           SCHEDULE_API_BASE: https://schedule.example.org/recordings-api
           SCHEDULE_ORIGIN: https://schedule.example.org
           SCHEDULE_GROUPS_JSON: '{"example-group":"TEST-01"}'

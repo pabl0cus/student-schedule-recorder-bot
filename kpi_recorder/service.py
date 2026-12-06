@@ -9,6 +9,7 @@ import time
 import httpx
 
 from .application.availability import monitor_workers
+from .application.forum import prune_forum_media
 from .application.jobs import process_job
 from .application.pool import provider_for, reserve_worker
 from .application.transport import consume_updates, deliver_messages, poll_updates
@@ -81,6 +82,7 @@ class Service:
                 self.running[job["id"]] = asyncio.create_task(self.process(job["id"]))
             if time.time() - last_prune > 3600:
                 self.store.prune()
+                prune_forum_media(self.settings, self.store)
                 last_prune = time.time()
             await asyncio.sleep(1)
 
@@ -88,7 +90,7 @@ class Service:
         icon = {"complete": "✅", "recording": "🔴", "joining": "🎬", "uploading": "📤"}.get(key, "💬")
         self.store.emit(
             f"job:{job['id']}:{key}",
-            job["chat_id"],
+            job["user_id"],
             f"{icon} #{job['lesson']['code']}:\n\n{text}",
             job_actions(job) + navigation(),
         )
@@ -100,7 +102,7 @@ class Service:
         await consume_updates(self.telegram, self.store, self.conversation)
 
     async def notify(self):
-        await deliver_messages(self.telegram, self.store)
+        await deliver_messages(self.telegram, self.store, self.settings)
 
     def reserve_worker(self, job: dict) -> bool:
         return reserve_worker(

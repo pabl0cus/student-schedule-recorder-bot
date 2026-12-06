@@ -87,6 +87,26 @@ class Store:
             for job in self.jobs(states=ACTIVE_STATES)
         )
 
+    def hide_next_recording(self, user_id: int) -> bool:
+        return (
+            self.db.execute("SELECT 1 FROM meta WHERE key=?", (f"hide_next_recording:{user_id}",)).fetchone()
+            is not None
+        )
+
+    def arm_hidden_recording(self, user_id: int):
+        self.db.execute("INSERT OR IGNORE INTO meta VALUES (?, '1')", (f"hide_next_recording:{user_id}",))
+
+    def create_recording(self, job: dict) -> dict | None:
+        with self.atomic():
+            if self.job(job["id"]):
+                return None
+            used = self.db.execute("DELETE FROM meta WHERE key=?", (f"hide_next_recording:{job['user_id']}",))
+            if used.rowcount:
+                job = {**job, "hide_forum": True}
+                job.pop("forum_plan", None)
+            self.put_job(job)
+        return job
+
     def put_job(self, job: dict):
         now = time.time()
         self.db.execute(

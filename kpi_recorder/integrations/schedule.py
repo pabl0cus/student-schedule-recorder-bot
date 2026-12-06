@@ -80,7 +80,7 @@ class Schedule:
             raise UserError("Розклад тимчасово недоступний. Введи код пари з сайту.") from None
 
     async def find_upload(self, lesson_key: str, filename: str) -> dict | None:
-        # The existing API has no idempotency key. Reconcile a lost POST response by deterministic filename.
+        # Reconcile by filename for servers that do not support the optional idempotency key.
         offset = 0
         while True:
             response = await self.client.get(
@@ -97,14 +97,19 @@ class Schedule:
                 return None
             offset += len(items)
 
-    async def upload(self, path: Path, filename: str, fields: dict) -> dict:
+    async def upload(
+        self, path: Path, filename: str, fields: dict, *, idempotency_key: str | None = None
+    ) -> dict:
         # Async network I/O is cancelled with the service; no detached upload thread survives shutdown.
         # httpx reads the seekable local file in bounded multipart chunks.
+        headers = self.headers
+        if idempotency_key is not None:
+            headers["Idempotency-Key"] = idempotency_key
         try:
             with path.open("rb") as media:
                 response = await self.client.post(
                     f"{self.settings.schedule_base}/recordings",
-                    headers=self.headers,
+                    headers=headers,
                     data=fields,
                     files={"file": (filename, media, "video/mp4")},
                     timeout=httpx.Timeout(1800, connect=20),

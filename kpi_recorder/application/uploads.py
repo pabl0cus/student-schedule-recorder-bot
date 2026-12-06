@@ -16,6 +16,7 @@ from ..integrations.workers import Worker
 from ..media import download, prepare
 from ..parsing import UserError
 from ..store import Store
+from .forum import queue_forum_posts
 
 logger = logging.getLogger("kpi_recorder.service")
 
@@ -67,12 +68,25 @@ async def upload_recording(
                 folder / (short_id + "-upload.mp4"),
                 settings.max_upload_bytes,
             )
-            uploaded = await schedule.upload(media, filename, fields)
+            upload_key = hashlib.sha256(f"{job_id}:{source_id}".encode()).hexdigest()
+            try:
+                uploaded = await schedule.upload(media, filename, fields, idempotency_key=upload_key)
+            except RemoteError as exc:
+                if exc.status != 409:
+                    raise
+                raise UserError(
+                    "API розкладу відхилив повторне завантаження через конфлікт запису."
+                ) from None
+            if (job.get("forum_plan") or {}).get("video_max_bytes"):
+                # A successful POST confirms these exact bytes. A filename lookup only confirms the link.
+                job.setdefault("forum_media_sources", []).append(source_id)
         job["uploaded"][source_id] = {"id": uploaded["id"]}
         store.put_job(job)
     job.update(state="complete", error=None, retry_upload=False)
     job.pop("meeting", None)
     with store.atomic():
+        queue_forum_posts(settings, store, schedule, job, folder)
+        job.pop("forum_media_sources", None)
         store.put_job(job)
         announce(
             job,

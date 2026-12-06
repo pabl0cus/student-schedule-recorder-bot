@@ -37,6 +37,17 @@ class Conversation:
                 )
                 self.store.update_done(update["update_id"])
             return
+        words = message.get("text", "").split(maxsplit=1)
+        if not query and not message.get("forward_origin") and words and words[0].split("@")[0] == "/hide":
+            with self.store.atomic():
+                if user_id in self.settings.telegram_admin_users:
+                    self.store.arm_hidden_recording(user_id)
+                    reply = "Наступний твій запис буде завантажено тільки на сайт, без дописів у топіках."
+                else:
+                    reply = "Команда /hide доступна лише адміністратору бота."
+                self.store.emit(f"update:{update['update_id']}", chat_id, reply)
+                self.store.update_done(update["update_id"])
+            return
         original = self.store.session(chat_id)
         try:
             session, text, buttons, jobs = await self.advance(
@@ -62,7 +73,12 @@ class Conversation:
                 self.store.save_preferred_group(user_id, group)
             self.store.save_session(chat_id, session)
             for job in jobs:
-                self.store.put_job(job)
+                if job["state"] == "queued" and not self.store.job(job["id"]):
+                    created = self.store.create_recording(job)
+                    if created and created.get("hide_forum"):
+                        text += "\n\nЦей запис завантажиться тільки на сайт."
+                else:
+                    self.store.put_job(job)
             self.store.emit(
                 f"update:{update['update_id']}",
                 chat_id,

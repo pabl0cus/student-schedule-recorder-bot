@@ -67,7 +67,15 @@ def open_database(path: Path) -> sqlite3.Connection:
                 "last_error": "TEXT",
                 "chat_id": "INTEGER",
             },
-            "outbox": {"attempts": "INTEGER NOT NULL DEFAULT 0", "failed_at": "REAL", "last_error": "TEXT"},
+            "outbox": {
+                "attempts": "INTEGER NOT NULL DEFAULT 0",
+                "failed_at": "REAL",
+                "last_error": "TEXT",
+                "thread_id": "INTEGER NOT NULL DEFAULT 0",
+                "forum_job": "TEXT",
+                "attachment": "TEXT",
+                "dispatch_started": "INTEGER NOT NULL DEFAULT 0",
+            },
         }.items():
             existing = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
             for name, definition in columns.items():
@@ -77,7 +85,8 @@ def open_database(path: Path) -> sqlite3.Connection:
         db.execute("CREATE INDEX IF NOT EXISTS inbox_chat_order ON inbox(chat_id,done,id)")
         db.execute("CREATE INDEX IF NOT EXISTS outbox_chat_order ON outbox(chat_id,sent)")
         db.execute("CREATE INDEX IF NOT EXISTS outbox_due ON outbox(sent,failed_at,next_attempt)")
-        db.execute("INSERT OR REPLACE INTO meta VALUES ('schema_version','2')")
+        db.execute("CREATE INDEX IF NOT EXISTS outbox_topic_order ON outbox(chat_id,thread_id,sent)")
+        db.execute("INSERT OR REPLACE INTO meta VALUES ('schema_version','3')")
         for row in db.execute("SELECT id,payload FROM inbox WHERE done=0 AND chat_id IS NULL").fetchall():
             try:
                 update = json.loads(row["payload"])

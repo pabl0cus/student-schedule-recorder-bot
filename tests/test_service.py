@@ -3,6 +3,7 @@ import json
 from unittest.mock import AsyncMock, patch
 
 import httpx
+import pytest
 
 from kpi_recorder.clients import RemoteError, Schedule, Vexa
 from kpi_recorder.service import Service
@@ -97,6 +98,8 @@ async def test_ready_upload_uses_saved_occurrence_after_code_expires(settings, s
         assert result["state"] == "complete"
         assert "meeting" not in result
         assert service.schedule.upload.await_args.args[2] == job["lesson"]["upload_fields"]
+        expected_key = hashlib.sha256(f"{job['id']}:rec1".encode()).hexdigest()
+        assert service.schedule.upload.await_args.kwargs["idempotency_key"] == expected_key
         assert result["uploaded"] == {"rec1": {"id": "schedule-recording"}}
 
 
@@ -150,7 +153,8 @@ async def test_schedule_lookup_failure_does_not_upload_duplicate(settings, store
         service.schedule.upload.assert_not_awaited()
 
 
-async def test_schedule_upload_wire_format(settings, lesson, tmp_path):
+@pytest.mark.parametrize(("key", "status"), [(None, 201), ("a" * 64, 201), ("a" * 64, 200), ("a" * 64, 409)])
+async def test_schedule_upload_wire_format(settings, lesson, tmp_path, key, status):
     media = tmp_path / "file.mp4"
     media.write_bytes(b"mp4-test-body")
     captured = []
@@ -160,11 +164,19 @@ async def test_schedule_upload_wire_format(settings, lesson, tmp_path):
         assert request.headers["origin"] == settings.schedule_origin
         assert request.headers["x-kpi-local-request"] == "1"
         assert request.url.path == "/recordings-api/recordings"
-        return httpx.Response(201, json={"id": "r1"})
+        assert request.headers.get("Idempotency-Key") == key
+        return httpx.Response(status, json={"id": "r1"})
 
+    kwargs = {} if key is None else {"idempotency_key": key}
     async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
-        result = await Schedule(settings, client).upload(media, "video.mp4", lesson["upload_fields"])
-    assert result == {"id": "r1"}
+        schedule = Schedule(settings, client)
+        if status == 409:
+            with pytest.raises(RemoteError, match="HTTP 409"):
+                await schedule.upload(media, "video.mp4", lesson["upload_fields"], **kwargs)
+        else:
+            assert await schedule.upload(media, "video.mp4", lesson["upload_fields"], **kwargs) == {
+                "id": "r1"
+            }
     body = captured[0]
     for key, value in lesson["upload_fields"].items():
         assert f'name="{key}"'.encode() in body

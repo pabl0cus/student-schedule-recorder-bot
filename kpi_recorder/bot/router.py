@@ -6,7 +6,7 @@ from ..parsing import UserError, bot_name, parse_password, with_password
 from .actions import cancel_setup, control_job, show_status
 from .context import DialogueContext, Reply
 from .selection import advance_selection
-from .setup import accept_link, name_prompt, resolve_lesson, setup_action, start_recording
+from .setup import accept_link, name_prompt, prepare_recording, resolve_lesson, setup_action
 from .texts import HELP_TEXT, WELCOME_TEXT
 
 
@@ -69,5 +69,5 @@ async def advance(ctx: DialogueContext, text: str, callback: str, message_date: 
         with_password(ctx.session["meeting"])
         return name_prompt(ctx)
     if ctx.session["step"] == "name":
-        return start_recording(ctx, bot_name(text))
+        return prepare_recording(ctx, bot_name(text))
     raise UserError("Обери кнопку під останнім повідомленням або «Скасувати», щоб почати знову.")
