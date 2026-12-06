@@ -10,8 +10,8 @@ from .bot.router import advance
 from .clients import Schedule
 from .config import Settings
 from .parsing import UserError
-from .presentation import HELP_TEXT, navigation
-from .store import Store
+from .presentation import navigation
+from .store import LESSON_ALREADY_RECORDING, Store
 
 __all__ = ["Conversation", "STATE_LABELS"]
 
@@ -50,6 +50,16 @@ class Conversation:
         except UserError as exc:
             session, text, buttons, jobs = original, f"💬 {exc}", None, []
         with self.store.atomic():
+            # A draft can be prepared while another user is claiming the same occurrence.
+            if any(
+                job["state"] == "queued"
+                and not self.store.job(job["id"])
+                and self.store.lesson_busy_by_other(job["lesson"], user_id)
+                for job in jobs
+            ):
+                session, text, buttons, jobs = original, LESSON_ALREADY_RECORDING, None, []
+            if group := session.pop("remember_group", None):
+                self.store.save_preferred_group(user_id, group)
             self.store.save_session(chat_id, session)
             for job in jobs:
                 self.store.put_job(job)
@@ -58,7 +68,6 @@ class Conversation:
                 chat_id,
                 text,
                 (buttons or []) + navigation(session),
-                photo_asset="lesson_code" if text == HELP_TEXT else None,
             )
             self.store.update_done(update["update_id"])
 

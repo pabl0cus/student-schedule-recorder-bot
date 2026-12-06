@@ -8,17 +8,17 @@ from kpi_recorder.parsing import UserError, bot_name, invitation, lesson_code, p
 @pytest.mark.parametrize(
     "text,expected",
     [
-        ("8849", "8849"),
-        ("#8849", "8849"),
+        ("1234", "1234"),
+        ("#1234", "1234"),
         ("#0007", "0007"),
-        ("Лекція\n#8849\nКомп'ютерна дискретна математика\nСергієнко\nМатеріали\n0 матеріалів", "8849"),
+        ("Лекція\n#1234\nВступ до фізики\nТестовий викладач\nМатеріали\n0 матеріалів", "1234"),
     ],
 )
 def test_code(text, expected):
     assert lesson_code(text) == expected
 
 
-@pytest.mark.parametrize("text", ["#88490", "#8849 #5555", "123456789", "hello", "#8849abc"])
+@pytest.mark.parametrize("text", ["#12340", "#1234 #5555", "123456789", "hello", "#1234abc"])
 def test_bad_code(text):
     with pytest.raises(UserError):
         lesson_code(text)

@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 from ..config import DEFAULT_NAME
 from ..parsing import PLATFORMS, UserError, invitation, lesson_code, with_password
-from ..store import ACTIVE_STATES
+from ..store import ACTIVE_STATES, LESSON_ALREADY_RECORDING
 from .context import DialogueContext, Reply
 from .keyboards import button
 
@@ -22,6 +22,8 @@ def name_prompt(ctx: DialogueContext) -> Reply:
 
 
 def start_recording(ctx: DialogueContext, name: str) -> Reply:
+    if ctx.store.lesson_busy_by_other(ctx.session["lesson"], ctx.user_id):
+        raise UserError(LESSON_ALREADY_RECORDING)
     all_active = ctx.store.jobs(states=ACTIVE_STATES)
     if len(all_active) >= ctx.settings.max_active_jobs:
         raise UserError("Усі місця для запису зайняті. Спробуй пізніше.")
@@ -48,19 +50,14 @@ def start_recording(ctx: DialogueContext, name: str) -> Reply:
     return ctx.reply(
         f"🎬 Підключаю «{name}» до пари #{code}.\n\nПовідомлю, коли почнеться запис. "
         "Якщо є кімната очікування, організатор має впустити бота.\n\n"
-        "Після завершення завантажу відео в цю пару на schedule.kpi.lat.",
+        "Після завершення завантажу відео у матеріали цієї пари.",
         [[button("⏹ Завершити запис", f"stop:{job['id']}")]],
     )
 
 
 async def resolve_lesson(ctx: DialogueContext, text: str, message_date: int | None) -> Reply:
     code = lesson_code(text)
-    if message_date:
-        day = datetime.fromtimestamp(message_date, ZoneInfo("Europe/Kyiv")).date()
-        week_start = (day - timedelta(days=day.weekday())).isoformat()
-        lesson = await ctx.schedule.resolve(code, week_start=week_start)
-    else:
-        lesson = await ctx.schedule.resolve(code)
+    lesson = await lookup_lesson(ctx, code, message_date)
     ctx.session = {"id": uuid.uuid4().hex, "step": "link", "lesson": lesson}
     return ctx.reply(
         f"📚 Знайшов: {lesson['lesson_type_label']} #{code}\n{lesson['lesson_title']}\n"
@@ -69,8 +66,23 @@ async def resolve_lesson(ctx: DialogueContext, text: str, message_date: int | No
     )
 
 
+async def lookup_lesson(ctx: DialogueContext, code: str, message_date: int | None) -> dict:
+    if message_date:
+        day = datetime.fromtimestamp(message_date, ZoneInfo("Europe/Kyiv")).date()
+        week_start = (day - timedelta(days=day.weekday())).isoformat()
+        lesson = await ctx.schedule.resolve(code, week_start=week_start)
+    else:
+        lesson = await ctx.schedule.resolve(code)
+    if ctx.store.lesson_busy_by_other(lesson, ctx.user_id):
+        raise UserError(LESSON_ALREADY_RECORDING)
+    return lesson
+
+
 def accept_link(ctx: DialogueContext, text: str) -> Reply:
-    meeting = invitation(text, ctx.settings.bbb_hosts)
+    return accept_meeting(ctx, invitation(text, ctx.settings.bbb_hosts))
+
+
+def accept_meeting(ctx: DialogueContext, meeting: dict) -> Reply:
     if meeting["platform"] == "bbb" and not ctx.settings.bbb_base:
         raise UserError("Запис BigBlueButton ще не налаштований адміністратором.")
     if meeting["platform"] != "bbb" and not ctx.settings.vexa_token:

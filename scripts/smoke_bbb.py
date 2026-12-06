@@ -6,7 +6,6 @@ It never joins an external meeting or uploads media.
 
 import asyncio
 import json
-import os
 import re
 import tempfile
 from pathlib import Path
@@ -17,17 +16,15 @@ from kpi_recorder.media import probe
 PAGE = """<!doctype html><html><body style="background:#20354a;color:white;font-size:38px">
 <form onsubmit="event.preventDefault(); join()">
   <input name="name"><input name="access_code"><button type="submit">Join</button>
-  <input type="checkbox" name="CONSENT_NAME" required>
 </form><script>
 function join() {
-  if(document.querySelector('[name=name]').value !== 'КПІ Запис пар бот') throw Error('name');
+  if(document.querySelector('[name=name]').value !== 'Бот запису занять') throw Error('name');
   if(document.querySelector('[name=access_code]').value !== '12345') throw Error('password');
-  if(!document.querySelector('input[type=checkbox]').checked) throw Error('recording consent');
   document.body.innerHTML='<h1>KPI recording test</h1><button data-test="listenOnlyBtn">Listen only</button>';
   document.querySelector('button').onclick = () => {
     const audio = new AudioContext(); const oscillator = audio.createOscillator();
     oscillator.frequency.value=440; oscillator.connect(audio.destination); oscillator.start();
-    document.querySelector('button').outerHTML='<button data-test="leaveListenOnly">Leave audio</button>';
+    document.querySelector('button').outerHTML='<button data-test="audioDropdownMenu">Leave audio</button>';
     setTimeout(() => {
       document.body.insertAdjacentHTML('beforeend', '<div data-test="meetingEndedModal">Meeting ended</div>');
     }, 6500);
@@ -43,7 +40,7 @@ class SyntheticRecorder(Recorder):
             lambda route: route.fulfill(
                 status=200,
                 content_type="text/html; charset=utf-8",
-                body=PAGE.replace("CONSENT_NAME", os.getenv("BBB_SMOKE_CONSENT_NAME", "consent")),
+                body=PAGE,
             ),
         )
         try:
@@ -62,7 +59,7 @@ async def main():
             "request": {
                 "url": "https://bbb.example.edu/rooms/test/join",
                 "password": "12345",
-                "bot_name": "КПІ Запис пар бот",
+                "bot_name": "Бот запису занять",
                 "max_seconds": 30,
             },
         }
@@ -95,7 +92,6 @@ async def main():
                 {
                     "synthetic_bbb_join": "ok",
                     "custom_name_and_password": "ok",
-                    "recording_consent": os.getenv("BBB_SMOKE_CONSENT_NAME", "consent"),
                     "video_seconds": duration,
                     "audio_mean_db": float(match[1]),
                     "auto_stop": "ok",

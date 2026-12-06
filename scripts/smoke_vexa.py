@@ -83,7 +83,7 @@ async def main():
                     "request": {
                         "url": "https://zoom.us/j/123456789",
                         "password": "test",
-                        "bot_name": "КПІ Запис пар бот",
+                        "bot_name": "Бот запису занять",
                         "max_seconds": 30,
                     },
                 }

@@ -28,7 +28,7 @@ def lesson_code(text: str) -> str:
         return stripped.lstrip("#")
     codes = set(re.findall(r"(?<!\w)#([0-9]{4})(?!\w)", text))
     if len(codes) != 1:
-        raise UserError("Надішли один код пари, наприклад #8849, або скопіюй її картку з розкладу.")
+        raise UserError("Надішли один код пари, наприклад #1234, або скопіюй її картку з розкладу.")
     return codes.pop()
 
 

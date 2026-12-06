@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "kpi-meeting-recorder"
 version = "0.1.0"
-description = "Telegram conference recorder with schedule.kpi.lat lesson binding"
+description = "Telegram conference recorder with Student Schedule lesson binding"
 requires-python = ">=3.12"
 dependencies = [
   "fastapi==0.141.1",
@@ -20,9 +20,6 @@ bbb = ["playwright==1.62.0"]
 
 [tool.setuptools.packages.find]
 include = ["kpi_recorder*"]
-
-[tool.setuptools.package-data]
-kpi_recorder = ["assets/*.png"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

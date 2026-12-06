@@ -9,9 +9,9 @@ def entity_text(text, entity):
 
 def test_literal_text_and_valid_unicode_entities():
     text = (
-        "🎬 Підключаю «Ім’я 👩‍💻 <b> & *текст*» до пари #8849.\n\n"
+        "🎬 Підключаю «Ім’я 👩‍💻 <b> & *текст*» до пари #1234.\n\n"
         "Після завершення завантажу відео.\n"
-        "https://schedule.kpi.lat/?recordingId=1&weekMode=manual\n"
+        "https://schedule.example.org/?recordingId=1&weekMode=manual\n"
         f"ID: {'a' * 32}"
     )
     payload = message_payload(text)
@@ -20,36 +20,24 @@ def test_literal_text_and_valid_unicode_entities():
     extracted = [(e["type"], entity_text(text, e)) for e in payload["entities"]]
     assert ("bold", text.splitlines()[0]) in extracted
     assert ("code", "a" * 32) in extracted
-    assert ("url", "https://schedule.kpi.lat/?recordingId=1&weekMode=manual") in extracted
+    assert ("url", "https://schedule.example.org/?recordingId=1&weekMode=manual") in extracted
     entities = payload["entities"]
     assert all(a["offset"] + a["length"] <= b["offset"] for a, b in zip(entities, entities[1:], strict=False))
 
 
 def test_emojis_before_name_and_code_do_not_shift_highlights():
-    text = "👤 Задай ім’я:\n\n«КПІ 🤖 бот». Пара #8849."
+    text = "👤 Задай ім’я:\n\n«КПІ 🤖 бот». Пара #1234."
     payload = message_payload(text)
     extracted = [(e["type"], entity_text(text, e)) for e in payload["entities"]]
     assert ("bold", "КПІ 🤖 бот") in extracted
-    assert ("code", "#8849") in extracted
+    assert ("code", "#1234") in extracted
 
 
-def test_welcome_has_exact_requested_emoji_ids_and_readable_text():
+def test_welcome_uses_standard_emoji_and_highlights_example_code():
     payload = message_payload(WELCOME_TEXT)
-    assert payload["text"].startswith("👋 Привіт! Тебе вітає бот для запису пар сервісу schedule.kpi.lat.")
+    assert payload["text"].startswith("👋 Привіт!")
     assert "🎓 BigBlueButton — DEMO" in payload["text"]
-    assert "<tg-emoji" not in payload["text"]
-    emoji = [
-        (entity_text(payload["text"], e), e["custom_emoji_id"])
-        for e in payload["entities"]
-        if e["type"] == "custom_emoji"
-    ]
-    assert emoji == [
-        ("🎓", "5253833983376009801"),
-        ("📹", "5256249301184587052"),
-        ("👥", "5253904523918878982"),
-        ("🎥", "5253633361158645560"),
-        ("🎓", "5256226735426414224"),
-    ]
+    assert all(e["type"] != "custom_emoji" for e in payload["entities"])
     assert [
         (e["type"], entity_text(payload["text"], e)) for e in payload["entities"] if e["type"] == "code"
-    ] == [("code", "#8849")]
+    ] == [("code", "#1234")]

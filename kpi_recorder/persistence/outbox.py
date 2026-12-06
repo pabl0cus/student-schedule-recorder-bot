@@ -12,13 +12,11 @@ class Outbox:
     def __init__(self, db):
         self.db = db
 
-    def emit(self, key, chat_id, text, buttons=None, *, photo_asset=None):
+    def emit(self, key, chat_id, text, buttons=None):
         payload = message_payload(text, buttons)
-        parts = split_payload(payload, 1024 if photo_asset else 4096)
+        parts = split_payload(payload, 4096)
         with atomic(self.db):
             for index, part in enumerate(parts):
-                if photo_asset and index == 0:
-                    part["_photo_asset"] = photo_asset
                 part_id = key if index == 0 else f"{key}:part:{index}"
                 self.db.execute(
                     "INSERT OR IGNORE INTO outbox(id,chat_id,payload) VALUES (?,?,?)",

@@ -1,6 +1,6 @@
 """Check the exact Git index without displaying credential values.
 
-Run before a commit/push. This catches common credentials and forbidden runtime
+Run before committing. This catches common credentials and forbidden runtime
 files; it is not a substitute for reviewing the staged diff.
 """
 
@@ -32,7 +32,22 @@ def main():
                 part in {"data", "bbb-data", "vexa-data", ".vendor", ".venv", "__pycache__"}
                 for part in path.parts
             )
-            or path.suffix in {".sqlite", ".sqlite3", ".db", ".mp4", ".mkv", ".webm", ".key", ".pem"}
+            or path.name == "compose.workers.yaml"
+            or ".session-" in path.name
+            or path.suffix
+            in {
+                ".sqlite",
+                ".sqlite3",
+                ".db",
+                ".log",
+                ".mp4",
+                ".mkv",
+                ".webm",
+                ".key",
+                ".pem",
+                ".session",
+                ".har",
+            }
         )
         if forbidden:
             failures.append((name, "runtime/private file"))

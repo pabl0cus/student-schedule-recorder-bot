@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
+import traceback
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -11,17 +13,20 @@ from ...config import HARD_RECORDING_LIMIT_SECONDS
 from ...parsing import UserError
 from ..resources import disk_exhausted, ensure_space
 from ..state import RecordingState
-from .browser import ENDED_SELECTOR, join
+from .browser import ENDED_SELECTOR, browser_context, join, prepare_capture
 from .capture import capture
+
+logger = logging.getLogger(__name__)
 
 
 class Recorder(RecordingState):
     def __init__(self, folder: Path, hosts: tuple[str, ...], secrets: dict):
         super().__init__(folder)
         self.hosts, self.secrets = hosts, secrets
+        self.join_progress = {}
 
     async def join(self, page, request: dict, stop: asyncio.Event):
-        await join(page, request, stop, secrets=self.secrets)
+        await join(page, request, stop, secrets=self.secrets, progress=self.join_progress)
 
     async def loop(self):
         # A restart must never rejoin an already started conference and create a duplicate.
@@ -36,8 +41,6 @@ class Recorder(RecordingState):
             await asyncio.sleep(1)
 
     async def record(self, job: dict):
-        from playwright.async_api import async_playwright
-
         current = self.read(job["id"])
         if not current or current["state"] != "queued":
             return
@@ -49,35 +52,38 @@ class Recorder(RecordingState):
         self.save(job)
         process = None
         warning = None
+        self.join_progress = {"stage": "launch_browser"}
         try:
             ensure_space(self.folder, request["max_seconds"])
-            async with async_playwright() as playwright:
-                browser = await playwright.chromium.launch(
-                    headless=False,
-                    args=[
-                        "--no-sandbox",
-                        "--autoplay-policy=no-user-gesture-required",
-                        "--kiosk",
-                        "--window-size=1280,720",
-                    ],
-                )
+            async with browser_context() as context:
                 try:
-                    context = await browser.new_context(
-                        viewport={"width": 1280, "height": 720}, locale="en-US"
-                    )
-                    page = await context.new_page()
+                    page = context.pages[0] if context.pages else await context.new_page()
 
                     async def guard(route):
-                        if route.request.is_navigation_request() and route.request.frame == page.main_frame:
+                        if route.request.is_navigation_request():
                             dest = urlsplit(route.request.url)
-                            if dest.scheme != "https" or dest.hostname not in self.hosts:
+                            if (
+                                dest.scheme != "https"
+                                or dest.hostname not in self.hosts
+                                or dest.port not in (None, 443)
+                                or dest.username
+                                or dest.password
+                            ):
+                                self.join_progress["blocked_navigation"] = True
                                 await route.abort()
                                 return
                         await route.continue_()
 
-                    await page.route("**/*", guard)
+                    await context.route("**/*", guard)
                     await self.join(page, request, stop)
+                    if stop.is_set():
+                        raise UserError("BBB: підключення скасовано.")
+                    self.join_progress["stage"] = "prepare_capture"
+                    await prepare_capture(page)
+                    if stop.is_set():
+                        raise UserError("BBB: підключення скасовано.")
                     media = self.path(job["id"]) / "recording.mkv"
+                    self.join_progress["stage"] = "capture"
                     process = await capture(media, request["max_seconds"])
                     job["state"] = "recording"
                     self.save(job)
@@ -113,14 +119,33 @@ class Recorder(RecordingState):
                         except (TimeoutError, BrokenPipeError, ConnectionResetError):
                             process.kill()
                             await process.wait()
-                    await browser.close()
         except asyncio.CancelledError:
             warning = "BBB worker зупинено; збережено доступну частину запису."
             raise
         except UserError as exc:
             warning = str(exc)
-        except Exception:
-            warning = "Помилка браузерного запису BBB. Перевір гостьовий доступ і селектори цієї версії BBB."
+        except Exception as exc:
+            stage = self.join_progress.get("stage", "unknown")
+            # Playwright exception text/locals can contain signed URLs and passwords.
+            # Log only a fixed stage, exception class and source locations.
+            frames = " > ".join(
+                f"{Path(frame.filename).name}:{frame.lineno}:{frame.name}"
+                for frame in traceback.extract_tb(exc.__traceback__)[-6:]
+            )
+            logger.error(
+                "BBB job=%s stage=%s exception=%s frames=%s", job["id"], stage, type(exc).__name__, frames
+            )
+            job["failure_stage"] = stage
+            if self.join_progress.get("blocked_navigation"):
+                warning = "BBB перенаправив бота на недозволену адресу. Адміністратор має перевірити маршрут."
+            elif stage == "launch_browser":
+                warning = "BBB: не вдалося запустити Chromium. Адміністратор має перевірити пісочницю."
+            elif stage in ("open_audio", "connect_audio"):
+                warning = "BBB: не вдалося підключити аудіо. Спробуй ще раз; причину збережено для перевірки."
+            else:
+                warning = "BBB: збій підключення або запису. Спробуй ще раз; причину збережено для перевірки."
         finally:
-            await self.finish(job, warning)
-            self.stops.pop(job["id"], None)
+            try:
+                await self.finish(job, warning)
+            finally:
+                self.stops.pop(job["id"], None)

@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -45,6 +46,11 @@ async def test_quarantined_job_blocks_admission_but_preserves_identity(provider,
     async def idle_loop(self):
         await asyncio.Event().wait()
 
+    @asynccontextmanager
+    async def browser_available():
+        yield
+
+    monkeypatch.setattr(bbb, "browser_context", browser_available)
     module = bbb if provider == "bbb" else vexa
     recorder_class = bbb.Recorder if provider == "bbb" else vexa.VexaRecorder
     monkeypatch.setattr(recorder_class, "loop", idle_loop)

@@ -11,6 +11,8 @@ def settings(tmp_path):
     return replace(
         Settings(),
         data_dir=tmp_path,
+        schedule_base="https://schedule.example.org/recordings-api",
+        schedule_origin="https://schedule.example.org",
         telegram_token="test-token",
         allowed_users=frozenset({123}),
         vexa_token="test-vexa",
@@ -31,23 +33,23 @@ def store(tmp_path):
 def lesson():
     key = "occ:" + "a" * 64
     return {
-        "code": "8849",
+        "code": "1234",
         "week_start": "2026-08-31",
         "expires_at": "2026-09-07T00:00:00+03:00",
         "occurrence_id": key,
         "recorded_at": "2026-09-03",
         "starts_at": "2026-09-03T10:25:00+03:00",
-        "lesson_title": "Комп'ютерна дискретна математика",
+        "lesson_title": "Вступ до фізики",
         "lesson_type": "lec",
         "lesson_type_label": "Лекція",
-        "lecturer_name": "Сергієнко Анатолій Михайлович",
-        "groups": [{"id": "6148", "name": "ІМ-61"}],
+        "lecturer_name": "Тестовий викладач",
+        "groups": [{"id": "sample-group", "name": "ТЕСТ-01"}],
         "upload_fields": {
             "lesson_key": key,
-            "lesson_title": "Комп'ютерна дискретна математика",
-            "scope_label": "Група ІМ-61",
+            "lesson_title": "Вступ до фізики",
+            "scope_label": "Група ТЕСТ-01",
             "recorded_at": "2026-09-03",
-            "context_json": '{"lecturer_name":"Сергієнко Анатолій Михайлович","lesson_type":"lec"}',
+            "context_json": '{"lecturer_name":"Тестовий викладач","lesson_type":"lec"}',
         },
     }
 
@@ -61,7 +63,7 @@ def job(lesson):
         "state": "queued",
         "lesson": lesson,
         "meeting": {"url": "https://zoom.us/j/123456789", "platform": "zoom", "password": "abcd"},
-        "bot_name": "КПІ Запис пар бот",
+        "bot_name": "Бот запису занять",
         "provider": "vexa",
         "uploaded": {},
         "attempts": 0,

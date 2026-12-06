@@ -15,6 +15,23 @@ from ..resources import disk_exhausted, ensure_space
 from .constants import PENDING
 
 
+def failure_warning(meeting: dict, *, recording_started: bool) -> str:
+    if meeting.get("platform") == "zoom" and not recording_started:
+        data = meeting.get("data")
+        details = data if isinstance(data, dict) else {}
+        reasons = (meeting.get("reason"), details.get("reason"), details.get("last_error"))
+        if any(isinstance(reason, str) and "zoom_requires_rtms" in reason.lower() for reason in reasons):
+            return (
+                "Zoom не дозволив вхід через вебклієнт. Для цієї конференції потрібен Zoom RTMS "
+                "з відповідним планом і дозволами. У цьому боті RTMS недоступний."
+            )
+        if any(
+            isinstance(reason, str) and "zoom_web_join_unavailable" in reason.lower() for reason in reasons
+        ):
+            return "Вебвхід у цю конференцію Zoom недоступний. Звернись до організатора."
+    return "Vexa завершила підключення з помилкою; збережено доступну частину."
+
+
 async def record(recorder, job: dict):
     process = None
     audio_task = None
@@ -65,7 +82,9 @@ async def record(recorder, job: dict):
             status = meeting["status"]
             if status in ("completed", "failed"):
                 if status == "failed":
-                    job["warning"] = "Vexa завершила підключення з помилкою; збережено доступну частину."
+                    job["warning"] = failure_warning(
+                        meeting, recording_started=bool(job.get("recording_started"))
+                    )
                 break
             if status == "active" and meeting["platform"] == "google_meet":
                 count = participant_count(

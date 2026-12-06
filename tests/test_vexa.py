@@ -244,3 +244,28 @@ async def test_two_hour_limit_closes_existing_recording_without_new_spawn(job, t
     api.stop.assert_awaited_once()
     assert all(c.args[0] == "GET" for c in api.request.await_args_list)
     recorder.finish.assert_awaited_once_with(item, None)
+
+
+@pytest.mark.parametrize(
+    ("data", "expected"),
+    [
+        ({"reason": "zoom_requires_rtms"}, "Zoom RTMS"),
+        ({"data": {"last_error": "zoom_web_join_unavailable: OPAQUE_FIXTURE"}}, "Вебвхід"),
+    ],
+)
+async def test_zoom_refusal_finishes_without_capture_or_second_join(job, tmp_path, data, expected):
+    api = AsyncMock()
+    meeting = {"id": 42, "platform": "zoom", "native_meeting_id": "123456789", "status": "idle"}
+    api.request.side_effect = [meeting, meeting, meeting, {**meeting, "status": "failed", **data}]
+    recorder = VexaRecorder(tmp_path, api)
+    recorder.capture = AsyncMock()
+    item = local_job(job)
+    recorder.save(item)
+    await recorder.record(item)
+
+    result = recorder.read(job["id"])
+    assert result["state"] == "failed"
+    assert expected in result["error"]
+    assert "OPAQUE_FIXTURE" not in result["error"]
+    recorder.capture.assert_not_awaited()
+    assert sum(call.args == ("POST", "/bots") for call in api.request.await_args_list) == 1

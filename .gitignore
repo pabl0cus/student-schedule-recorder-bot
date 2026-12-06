@@ -21,3 +21,7 @@ build/
 *.mp4
 *.mkv
 *.webm
+compose.workers.yaml
+*.session
+*.session-*
+*.har

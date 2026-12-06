@@ -24,6 +24,10 @@ def main():
         values["TELEGRAM_BOT_TOKEN"] = getpass.getpass("Telegram BotFather token: ").strip()
     if not values.get("TELEGRAM_ALLOWED_USER_IDS"):
         values["TELEGRAM_ALLOWED_USER_IDS"] = input("Дозволені Telegram user IDs через кому: ").strip()
+    if not values.get("SCHEDULE_API_BASE"):
+        values["SCHEDULE_API_BASE"] = input("Student Schedule API base URL: ").strip()
+    if not values.get("SCHEDULE_ORIGIN"):
+        values["SCHEDULE_ORIGIN"] = input("Student Schedule site origin: ").strip()
     for key in (
         "VEXA_WORKER_TOKEN",
         "VEXA_ADMIN_TOKEN",
@@ -34,7 +38,7 @@ def main():
         if not values.get(key):
             values[key] = secrets.token_hex(32)
     values["VEXA_WORKER_URL"] = values.get("VEXA_WORKER_URL") or "http://vexa:8095"
-    count = args.workers or int(values.get("VEXA_WORKER_COUNT") or "8")
+    count = args.workers or int(values.get("VEXA_WORKER_COUNT") or "1")
     if not 1 <= count <= 8:
         raise SystemExit("VEXA_WORKER_COUNT must be between 1 and 8")
     values["VEXA_WORKER_COUNT"] = str(count)

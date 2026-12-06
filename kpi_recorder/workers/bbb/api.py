@@ -18,7 +18,7 @@ from ...persistence.locking import process_lock
 from ...runtime import supervise
 from ..models import JoinRequest
 from ..resources import validate_environment
-from .browser import join_url
+from .browser import browser_context, join_url
 from .recorder import Recorder
 
 
@@ -37,6 +37,12 @@ def create_app() -> FastAPI:
             raise RuntimeError("Set BBB_WORKER_TOKEN and BBB_ALLOWED_HOSTS")
         validate_environment()
         with process_lock(recorder.folder):
+            # Verify the same sandboxed browser used by jobs before reporting healthy.
+            try:
+                async with browser_context():
+                    pass
+            except Exception:
+                raise RuntimeError("BBB needs a working Chromium sandbox and display") from None
             recorder.task = asyncio.create_task(
                 supervise(recorder.loop, recorder.background_errors, "recordings")
             )

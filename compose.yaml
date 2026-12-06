@@ -13,11 +13,12 @@ services:
       VEXA_WORKER_URL: http://vexa:8095
       VEXA_WORKER_URLS: ${VEXA_WORKER_URLS:-http://vexa:8095}
       VEXA_WORKER_TOKEN: ${VEXA_WORKER_TOKEN:?Run scripts/configure.py}
-      SCHEDULE_API_BASE: ${SCHEDULE_API_BASE:-https://schedule.kpi.lat/recordings-api}
-      SCHEDULE_ORIGIN: ${SCHEDULE_ORIGIN:-https://schedule.kpi.lat}
+      SCHEDULE_API_BASE: ${SCHEDULE_API_BASE:?Set the schedule API base}
+      SCHEDULE_ORIGIN: ${SCHEDULE_ORIGIN:?Set the schedule site origin}
+      SCHEDULE_GROUPS_JSON: ${SCHEDULE_GROUPS_JSON:-}
       SCHEDULE_API_TOKEN: ${SCHEDULE_API_TOKEN:-}
-      MAX_ACTIVE_JOBS: ${MAX_ACTIVE_JOBS:-8}
-      MAX_USER_JOBS: ${MAX_USER_JOBS:-8}
+      MAX_ACTIVE_JOBS: ${MAX_ACTIVE_JOBS:-1}
+      MAX_USER_JOBS: ${MAX_USER_JOBS:-1}
       MAX_RECORDING_SECONDS: ${MAX_RECORDING_SECONDS:-7200}
       MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-524288000}
       MAX_DOWNLOAD_BYTES: ${MAX_DOWNLOAD_BYTES:-4294967296}
@@ -28,7 +29,7 @@ services:
       vexa:
         condition: service_healthy
     ports:
-      - "127.0.0.1:${BOT_PORT:-8849}:8080"
+      - "127.0.0.1:${BOT_PORT:-8080}:8080"
     volumes:
       - bot_data:/data
     healthcheck:
@@ -59,7 +60,6 @@ services:
       ADMIN_API_TOKEN: ${VEXA_ADMIN_TOKEN:?Run scripts/configure.py}
       INTERNAL_API_SECRET: ${VEXA_INTERNAL_SECRET:?Run scripts/configure.py}
       VEXA_WORKER_TOKEN: ${VEXA_WORKER_TOKEN:?Run scripts/configure.py}
-      GUARD_ENABLED: "false"
       RECORDING_TARGET_BYTES_PER_HOUR: ${RECORDING_TARGET_BYTES_PER_HOUR:-100000000}
       MEET_ALONE_GRACE_SECONDS: ${MEET_ALONE_GRACE_SECONDS:-120}
       MINIO_ENDPOINT: vexa-storage:9000

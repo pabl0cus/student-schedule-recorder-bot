@@ -23,6 +23,8 @@ ACTIVE_STATES = (
     "needs_review",
 )
 
+LESSON_ALREADY_RECORDING = "Інший користувач вже почав запис цієї пари"
+
 
 def encode(value) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
@@ -54,8 +56,8 @@ class Store:
     def update_done(self, update_id):
         self.inbox.done(update_id)
 
-    def emit(self, key, chat_id, text, buttons=None, *, photo_asset=None):
-        self.outbox.emit(key, chat_id, text, buttons, photo_asset=photo_asset)
+    def emit(self, key, chat_id, text, buttons=None):
+        self.outbox.emit(key, chat_id, text, buttons)
 
     def pending_messages(self):
         return self.outbox.pending()
@@ -66,6 +68,24 @@ class Store:
 
     def save_session(self, chat_id: int, session: dict):
         self.db.execute("INSERT OR REPLACE INTO sessions VALUES (?,?)", (chat_id, encode(session)))
+
+    def preferred_group(self, user_id: int) -> str | None:
+        row = self.db.execute("SELECT value FROM meta WHERE key=?", (f"schedule_group:{user_id}",)).fetchone()
+        return row[0] if row else None
+
+    def save_preferred_group(self, user_id: int, group: str):
+        self.db.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", (f"schedule_group:{user_id}", group))
+
+    def lesson_busy_by_other(self, lesson: dict, user_id: int) -> bool:
+        # Short codes rotate each week. Shared lessons use one permanent occurrence ID.
+        def occurrence(value):
+            return value.get("occurrence_id") or value.get("upload_fields", {}).get("lesson_key")
+
+        key = occurrence(lesson)
+        return bool(key) and any(
+            job["user_id"] != user_id and occurrence(job.get("lesson", {})) == key
+            for job in self.jobs(states=ACTIVE_STATES)
+        )
 
     def put_job(self, job: dict):
         now = time.time()

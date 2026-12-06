@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
+from zoneinfo import ZoneInfo
 
 import httpx
 
@@ -28,6 +30,7 @@ class Schedule:
             response = await self.client.get(
                 f"{self.settings.schedule_base}/lesson-codes/{code}",
                 params={"week_start": week_start} if week_start else {},
+                headers=self.headers,
             )
             if response.status_code in (404, 409, 410):
                 raise UserError(
@@ -39,10 +42,42 @@ class Schedule:
             if not fields["lesson_key"].startswith("occ:") or not fields["recorded_at"]:
                 raise ValueError
             return result
-        except (httpx.HTTPError, KeyError, ValueError):
-            raise UserError(
-                "Не вдалося перевірити код на schedule.kpi.lat. Спробуй ще раз трохи пізніше."
-            ) from None
+        except (httpx.HTTPError, AttributeError, KeyError, TypeError, ValueError):
+            raise UserError("Не вдалося перевірити код у розкладі. Спробуй ще раз трохи пізніше.") from None
+
+    async def today_lessons(self, group: str) -> list[dict]:
+        day = datetime.now(ZoneInfo("Europe/Kyiv")).date()
+        week = (day - timedelta(days=day.weekday())).isoformat()
+        date = day.isoformat()
+        weekday = ("Пн", "Вв", "Ср", "Чт", "Пт", "Сб", "Нд")[day.weekday()]
+        path = f"/schedule-snapshots/group/{quote(group, safe='')}/{week}/resolved"
+        try:
+            response = await self.client.get(
+                self.settings.schedule_base + path,
+                headers=self.headers,
+            )
+            response.raise_for_status()
+            choices = {}
+            for entry in response.json()["schedule"]["days"]:
+                if entry["day"] != weekday:
+                    continue
+                for pair in entry["pairs"]:
+                    if pair.get("dates") and date not in pair["dates"]:
+                        continue
+                    occurrence = pair.get("occurrenceId")
+                    code = (pair.get("lessonCode") or {}).get("value")
+                    if occurrence and code:
+                        label = f"{pair['time'][:5]} · {pair['name']} · {pair['type']}"
+                        choices[occurrence] = {
+                            "code": code,
+                            "occurrence_id": occurrence,
+                            "week_start": week,
+                            "date": date,
+                            "label": label[:64],
+                        }
+            return sorted(choices.values(), key=lambda entry: entry["label"])
+        except (httpx.HTTPError, AttributeError, KeyError, TypeError, ValueError):
+            raise UserError("Розклад тимчасово недоступний. Введи код пари з сайту.") from None
 
     async def find_upload(self, lesson_key: str, filename: str) -> dict | None:
         # The existing API has no idempotency key. Reconcile a lost POST response by deterministic filename.
@@ -51,6 +86,7 @@ class Schedule:
             response = await self.client.get(
                 f"{self.settings.schedule_base}/recordings",
                 params={"lesson_key": lesson_key, "limit": 100, "offset": offset},
+                headers=self.headers,
             )
             response.raise_for_status()
             items = response.json()

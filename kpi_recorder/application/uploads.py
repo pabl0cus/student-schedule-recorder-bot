@@ -33,7 +33,7 @@ async def upload_recording(
     job = store.job(job_id)
     job["state"] = "uploading"
     store.put_job(job)
-    announce(job, "uploading", "Запис завершено. Готую відео для schedule.kpi.lat.")
+    announce(job, "uploading", "Запис завершено. Готую відео для матеріалів пари.")
     folder = settings.data_dir / "media" / job_id
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
     try:

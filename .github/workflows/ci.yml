@@ -10,23 +10,42 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - name: Check tracked files for credentials and runtime data
         run: python3 scripts/check_secrets.py
+      - name: Validate Compose with synthetic configuration
+        env:
+          TELEGRAM_BOT_TOKEN: fixture-token
+          TELEGRAM_ALLOWED_USER_IDS: "123"
+          SCHEDULE_API_BASE: https://schedule.example.org/recordings-api
+          SCHEDULE_ORIGIN: https://schedule.example.org
+          SCHEDULE_GROUPS_JSON: '{"example-group":"TEST-01"}'
+          VEXA_WORKER_TOKEN: fixture-worker
+          VEXA_ADMIN_TOKEN: fixture-admin
+          VEXA_INTERNAL_SECRET: fixture-internal
+          VEXA_DB_PASSWORD: fixture-db
+          VEXA_STORAGE_PASSWORD: fixture-storage
+          BBB_WORKER_URL: http://bbb:8090
+          BBB_WORKER_TOKEN: fixture-bbb
+          BBB_ALLOWED_HOSTS: bbb.example.org
+        run: docker compose --profile bbb config --quiet
       - name: Build the test image
         run: docker build --target test -t recorder:test .
       - name: Lint and formatting
         run: |
           docker run --rm --network none -v "$PWD:/work:ro" -w /work --entrypoint ruff recorder:test check --no-cache kpi_recorder tests scripts deploy
           docker run --rm --network none -v "$PWD:/work:ro" -w /work --entrypoint ruff recorder:test format --no-cache --check kpi_recorder tests scripts deploy
-      - name: Test
+      - name: Test without network
         run: docker run --rm --network none recorder:test
       - name: Check installed dependencies
         run: docker run --rm --network none --entrypoint python recorder:test -m pip check
       - name: Check JavaScript and shell syntax
         run: |
+          set -e
           for file in deploy/*.cjs scripts/*.cjs scripts/*.js; do node --check "$file"; done
           for file in scripts/*.sh; do bash -n "$file"; done

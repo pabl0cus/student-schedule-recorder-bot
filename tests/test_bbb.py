@@ -10,13 +10,13 @@ from kpi_recorder.parsing import UserError
 def test_signed_bbb_join_name_password_and_checksum():
     result = join_url(
         "https://bbb.example.edu/bigbluebutton/api/join?meetingID=abc&fullName=old&checksum=old",
-        "КПІ Запис пар бот",
+        "Бот запису занять",
         "pass+word",
         {"bbb.example.edu": "shared-secret"},
     )
     query = urlsplit(result).query
     params = parse_qs(query)
-    assert params["fullName"] == ["КПІ Запис пар бот"]
+    assert params["fullName"] == ["Бот запису занять"]
     assert params["password"] == ["pass+word"]
     assert params["role"] == ["VIEWER"]
     unsigned = query.rsplit("&checksum=", 1)[0]
@@ -34,4 +34,4 @@ def test_signed_link_not_corrupted_without_server_secret():
 
 def test_greenlight_link_uses_ui_name_entry():
     url = "https://bbb.example.edu/rooms/abc/join"
-    assert join_url(url, "КПІ Запис пар бот", "123", {}) == url
+    assert join_url(url, "Бот запису занять", "123", {}) == url

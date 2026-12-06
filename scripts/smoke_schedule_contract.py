@@ -11,6 +11,7 @@ import socket
 import tempfile
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from unittest.mock import patch
 
 import httpx
 import uvicorn
@@ -33,7 +34,7 @@ async def main():
             settings=ScheduleSettings(
                 data_dir=folder / "backend",
                 allowed_hosts=("127.0.0.1",),
-                allowed_origins=("https://schedule.kpi.lat",),
+                allowed_origins=("https://schedule.example.org",),
                 audio_preparation_enabled=False,
             ),
             start_worker=False,
@@ -43,9 +44,9 @@ async def main():
         week, now = date(2026, 9, 7), datetime(2026, 9, 7, 8, tzinfo=KYIV)
         backend.state.schedule_history.clock = lambda: now
         repository.observe_schedule_week(
-            scope_type="lecturer",
-            scope_id="teacher",
-            scope_label="Тестовий викладач",
+            scope_type="group",
+            scope_id="test-group",
+            scope_label="ТЕСТ-01",
             week=week,
             schedule={
                 "scheduleWeek": "firstWeek",
@@ -59,7 +60,8 @@ async def main():
                                 "tag": "lec",
                                 "type": "Лек",
                                 "dates": [],
-                                "groups": [{"id": "61", "name": "ІМ-61"}],
+                                "groups": [{"id": "test-group", "name": "ТЕСТ-01"}],
+                                "lecturer": {"id": "teacher", "name": "Тестовий викладач"},
                             }
                         ],
                     }
@@ -70,7 +72,7 @@ async def main():
         )
         snapshot = repository.with_lesson_codes(
             repository.with_occurrence_ids(
-                repository.get_resolved_schedule(scope_type="lecturer", scope_id="teacher", week=week),
+                repository.get_resolved_schedule(scope_type="group", scope_id="test-group", week=week),
             ),
             now=now,
         )
@@ -109,8 +111,20 @@ async def main():
                 await asyncio.sleep(0.01)
             assert server.started
             async with httpx.AsyncClient(timeout=20) as http:
-                client = Schedule(Settings(schedule_base=f"http://127.0.0.1:{port}"), http)
-                lesson = await client.resolve(code)
+                client = Schedule(
+                    Settings(
+                        schedule_base=f"http://127.0.0.1:{port}",
+                        schedule_origin="https://schedule.example.org",
+                    ),
+                    http,
+                )
+                with patch("kpi_recorder.integrations.schedule.datetime", wraps=datetime) as clock:
+                    clock.now.return_value = now
+                    [choice] = await client.today_lessons("test-group")
+                assert choice["code"] == code
+                lesson = await client.resolve(code, week_start=choice["week_start"])
+                assert choice["occurrence_id"] == lesson["occurrence_id"]
+                assert lesson["groups"] == [{"id": "test-group", "name": "ТЕСТ-01"}]
                 # This is the crucial invariant: upload after the short code's week is over.
                 now += timedelta(days=7)
                 expired = await http.get(f"http://127.0.0.1:{port}/lesson-codes/{code}")
@@ -140,6 +154,7 @@ async def main():
                     json.dumps(
                         {
                             "actual_schedule_backend": "ok",
+                            "link_first_snapshot": "ok",
                             "upload_after_code_expiry": "ok",
                             "material_count": 1,
                             "file_bytes": media.stat().st_size,
